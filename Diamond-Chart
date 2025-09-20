@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Diamond Trading Platform</title>
+<style>
+body{margin:0;font-family:sans-serif;background:#0f172a;color:#fff;display:flex;height:100vh;overflow:hidden;}
+#sidebar{width:220px;background:#111827;padding:10px;display:flex;flex-direction:column;}
+.pair-btn{background:#1e293b;border:none;color:white;margin:4px 0;padding:6px;border-radius:4px;cursor:pointer;}
+.pair-btn:hover{background:#334155;}
+#main{flex:1;display:flex;flex-direction:column;}
+#toolbar{display:flex;gap:6px;padding:6px;background: rgba(0,0,0,0.6);flex-wrap:wrap;}
+button,select{background:#1e293b;color:#fff;border:none;padding:6px 10px;border-radius:4px;cursor:pointer;}
+button:hover,select:hover{background:#334155;}
+#chart{flex:1;position:relative;}
+#bottomPanel{height:150px;background:#111827;display:flex;padding:10px;gap:20px;box-sizing:border-box;}
+#orders,#portfolio,#alerts{flex:1;background:#1f2937;border-radius:6px;padding:10px;overflow:auto;}
+input{padding:4px 6px;border-radius:4px;border:none;margin:2px 0;width:80px;}
+</style>
+</head>
+<body>
+
+<div id="sidebar">
+<h3>Pairs</h3>
+<button class="pair-btn" onclick="switchPair('btcusdt')">BTC/USDT</button>
+<button class="pair-btn" onclick="switchPair('ethusdt')">ETH/USDT</button>
+<button class="pair-btn" onclick="switchPair('ltcusdt')">LTC/USDT</button>
+<button class="pair-btn" onclick="switchPair('eurusd')">EUR/USD</button>
+<button class="pair-btn" onclick="switchPair('gbpusd')">GBP/USD</button>
+<button class="pair-btn" onclick="switchPair('nas100')">NAS100</button>
+<button class="pair-btn" onclick="switchPair('sp500')">S&P500</button>
+<button class="pair-btn" onclick="switchPair('gold')">GOLD</button>
+</div>
+
+<div id="main">
+<div id="toolbar">
+<button onclick="addEMA()">EMA</button>
+<button onclick="addSMA()">SMA</button>
+<button onclick="toggleTheme()">Theme</button>
+<button onclick="activateTool('line')">Line</button>
+<button onclick="activateTool('box')">Box</button>
+<button onclick="activateTool('fibo')">Fibonacci</button>
+<button onclick="resetZoom()">Reset</button>
+<select id="timeframe" onchange="changeTimeframe(this.value)">
+<option value="1m">1m</option>
+<option value="5m">5m</option>
+<option value="15m">15m</option>
+<option value="1h" selected>1h</option>
+<option value="4h">4h</option>
+<option value="1d">1d</option>
+</select>
+</div>
+
+<div id="chart"></div>
+
+<div id="bottomPanel">
+<div id="orders">
+<h4>Orders</h4>
+<label>Type: <select id="orderType"><option>Market</option><option>Limit</option></select></label><br>
+<label>Qty: <input type="number" id="orderQty" value="1"></label><br>
+<button onclick="placeOrder('buy')">Buy</button>
+<button onclick="placeOrder('sell')">Sell</button>
+</div>
+<div id="portfolio">
+<h4>Portfolio</h4>
+<div id="portfolioContent">Balance: 100,000 USDT<br>Positions: 0</div>
+</div>
+<div id="alerts">
+<h4>Alerts</h4>
+<div id="alertsContent">No alerts</div>
+</div>
+</div>
+</div>
+
+<script src="https://unpkg.com/lightweight-charts@4.1.1/dist/lightweight-charts.standalone.production.js"></script>
+<script>
+// ---------------- Chart Setup ----------------
+let chart = LightweightCharts.createChart(document.getElementById('chart'), {
+  width: window.innerWidth-220, height: window.innerHeight-40,
+  layout:{background:{color:'#0f172a'},textColor:'#d1d5db'},
+  grid:{vertLines:{color:'#1e293b'},horzLines:{color:'#1e293b'}},
+  crosshair:{mode: LightweightCharts.CrosshairMode.Normal},
+  timeScale:{timeVisible:true,secondsVisible:false}
+});
+let candleSeries = chart.addCandlestickSeries({upColor:'#4ade80',downColor:'#ef4444',borderUpColor:'#4ade80',borderDownColor:'#ef4444',wickUpColor:'#4ade80',wickDownColor:'#ef4444'});
+
+let candleData=[], emaSeries=null, smaSeries=null, ws=null;
+let currentPair='btcusdt', interval='1h', theme='dark', activeTool=null;
+let portfolio={balance:100000, positions:0, symbol:currentPair};
+let drawings=[];
+
+// ---------------- Portfolio ----------------
+function updatePortfolio(){document.getElementById('portfolioContent').innerHTML=`Balance: ${portfolio.balance.toFixed(2)} USDT<br>Positions: ${portfolio.positions} ${portfolio.symbol}`;}
+
+// ---------------- Fetch Candles ----------------
+async function fetchCandles(symbol, interval='1h'){
+  if(['btcusdt','ethusdt','ltcusdt'].includes(symbol)){
+    const res=await fetch(`https://api.binance.com/api/v3/klines?symbol=${symbol.toUpperCase()}&interval=${interval}&limit=500`);
+    const data=await res.json();
+    candleData=data.map(d=>({time:Math.floor(d[0]/1000),open:parseFloat(d[1]),high:parseFloat(d[2]),low:parseFloat(d[3]),close:parseFloat(d[4])}));
+    candleSeries.setData(candleData);
+  } else {
+    candleData=[];
+    let time=Math.floor(Date.now()/1000)-3600*500;
+    let price=100; if(symbol==='sp500') price=4000;if(symbol==='nas100') price=13000;if(symbol==='gold') price=1900;if(symbol==='eurusd') price=1.1;if(symbol==='gbpusd') price=1.3;
+    for(let i=0;i<500;i++){
+      let open=price, close=open+(Math.random()-0.5)*10, high=Math.max(open,close)+Math.random()*5, low=Math.min(open,close)-Math.random()*5;
+      candleData.push({time,open,high,low,close});
+      time+=60*60;
+      price=close;
+    }
+    candleSeries.setData(candleData);
+  }
+}
+
+// ---------------- WebSocket for Crypto ----------------
+function startWebSocket(symbol, interval='1h'){
+  if(ws) ws.close();
+  if(['btcusdt','ethusdt','ltcusdt'].includes(symbol)){
+    ws=new WebSocket(`wss://stream.binance.com:9443/ws/${symbol}@kline_${interval}`);
+    ws.onmessage=event=>{
+      const k=JSON.parse(event.data).k;
+      const candle={time:Math.floor(k.t/1000),open:parseFloat(k.o),high:parseFloat(k.h),low:parseFloat(k.l),close:parseFloat(k.c)};
+      if(candleData.length && candleData[candleData.length-1].time===candle.time) candleData[candleData.length-1]=candle;
+      else candleData.push(candle);
+      candleSeries.setData(candleData);
+      if(emaSeries) emaSeries.setData(calculateEMA(candleData,20));
+      if(smaSeries) smaSeries.setData(calculateSMA(candleData,20));
+    }
+  }
+}
+
+// ---------------- Indicators ----------------
+function calculateEMA(data,period=20){let k=2/(period+1),arr=[],prev;for(let i=0;i<data.length;i++){let close=data[i].close;prev=i===0?close:close*k+prev*(1-k);arr.push({time:data[i].time,value:prev});}return arr;}
+function addEMA(){if(!emaSeries) emaSeries=chart.addLineSeries({color:'#facc15',lineWidth:1});emaSeries.setData(calculateEMA(candleData,20));}
+function calculateSMA(data,period=20){let arr=[];for(let i=0;i<data.length;i++){let sum=0,count=0;for(let j=Math.max(0,i-period+1);j<=i;j++){sum+=data[j].close;count++;}arr.push({time:data[i].time,value:sum/count});}return arr;}
+function addSMA(){if(!smaSeries) smaSeries=chart.addLineSeries({color:'#60a5fa',lineWidth:1});smaSeries.setData(calculateSMA(candleData,20));}
+
+// ---------------- Theme ----------------
+function toggleTheme(){
+  if(theme==='dark'){chart.applyOptions({layout:{background:{color:'#ffffff'},textColor:'#000'},grid:{vertLines:{color:'#ccc'},horzLines:{color:'#ccc'}}});theme='light';}
+  else{chart.applyOptions({layout:{background:{color:'#0f172a'},textColor:'#d1d5db'},grid:{vertLines:{color:'#1e293b'},horzLines:{color:'#1e293b'}}});theme='dark';}
+}
+
+// ---------------- Drawing Tools ----------------
+function activateTool(tool){activeTool=tool;alert(tool+' tool activated');}
+document.getElementById('chart').addEventListener('click',(e)=>{
+  if(!activeTool) return;
+  let time=Math.floor(chart.timeScale().coordinateToTime(e.offsetX));
+  let price=chart.priceScale('right').coordinateToPrice(e.offsetY);
+  drawings.push({tool:activeTool,time,price});
+  alert(activeTool+' drawn at time:'+time+' price:'+price);
+});
+
+// ---------------- Reset Zoom ----------------
+function resetZoom(){chart.timeScale().fitContent();}
+
+// ---------------- Switch Pair ----------------
+function switchPair(symbol){currentPair=symbol;portfolio.symbol=symbol;updatePortfolio();fetchCandles(symbol,interval);startWebSocket(symbol,interval);}
+function changeTimeframe(tf){interval=tf;fetchCandles(currentPair,interval);startWebSocket(currentPair,interval);}
+
+// ---------------- Buy/Sell Simulation ----------------
+function placeOrder(type){
+  let qty=parseFloat(document.getElementById('orderQty').value);
+  let price=candleData[candleData.length-1].close;
+  if(type==='buy'){portfolio.positions+=qty; portfolio.balance-=qty*price;}
+  else{portfolio.positions-=qty; portfolio.balance+=qty*price;}
+  updatePortfolio();
+}
+
+// ---------------- Initial Load ----------------
+fetchCandles(currentPair,interval);
+startWebSocket(currentPair,interval);
+updatePortfolio();
+window.addEventListener('resize',()=>{chart.applyOptions({width:window.innerWidth-220,height:window.innerHeight-40});});
+</script>
+</body>
+</html>
